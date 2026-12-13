@@ -31,6 +31,7 @@ input,select,textarea{width:100%;padding:11px;border:1px solid #d1d5db;border-ra
 <nav><button onclick="page('home')">🏠 ホーム</button><button onclick="page('orders')">📋 注文</button><button onclick="page('sales')">💰 売上</button><button onclick="page('customers')">👤 顧客</button></nav>
 </header>
 <main>
+<div id="importNotice" class="notice hidden" style="margin-bottom:12px"></div>
 <section id="home">
 <div class="grid">
 <div class="card metric">未作成<div class="n" id="c1">0</div></div><div class="card metric">作成中<div class="n" id="c2">0</div></div>
@@ -41,6 +42,15 @@ input,select,textarea{width:100%;padding:11px;border:1px solid #d1d5db;border-ra
 <div class="card"><div class="muted">概算利益</div><div class="total" id="hprofit">¥0</div></div>
 </div>
 <div class="section"><div class="row"><h2>最近の注文</h2><button class="primary" onclick="openNew()">＋追加</button></div><div id="recent" class="list"></div></div>
+<div class="card section">
+<div class="muted">バックアップ</div>
+<div class="actions">
+<button class="secondary" onclick="exportData()">⬇️ データを書き出す</button>
+<button class="secondary" onclick="document.getElementById('importFile').click()">⬆️ データを読み込む</button>
+<input type="file" id="importFile" accept=".json,application/json" class="hidden" onchange="importData(event)">
+</div>
+<div class="muted" style="margin-top:8px">書き出したファイルを保存しておくと、機種変更やURL変更のときもデータを移せます。</div>
+</div>
 </section>
 
 <section id="orders" class="hidden">
@@ -87,7 +97,7 @@ function save(){localStorage.setItem("3dorders",JSON.stringify(data))}
 function page(p){["home","orders","sales","customers","edit"].forEach(x=>$(x).classList.toggle("hidden",x!==p));render()}
 function openNew(){ $("form").reset();$("editId").value="";$("formTitle").textContent="注文追加";$("date").value=new Date().toISOString().slice(0,10);page("edit")}
 function openEdit(id){let o=data.find(x=>x.id===id);if(!o)return;for(let k of ["date","name","ig","product","qty","price","ship","material","packing","fee","payment","status","senddate","memo"])$(k).value=o[k]??"";$("editId").value=id;$("formTitle").textContent="注文編集";page("edit")}
-function saveOrder(e){e.preventDefault();let id=$("editId").value;let o={id:id?Number(id):Date.now()};["date","name","ig","product","qty","price","ship","material","packing","fee","payment","status","senddate","memo"].forEach(k=>o[k]=["qty","price","ship","material","packing","fee"].includes(k)?Number($(k).value||0):$(k).value);if(id){let i=data.findIndex(x=>x.id==id);data[i]=o}else data.unshift(o);save();page("orders")}
+function saveOrder(e){e.preventDefault();let id=$("editId").value;let old=id?data.find(x=>x.id==id):null;let o={id:id?Number(id):Date.now()};if(old&&old.uid)o.uid=old.uid;["date","name","ig","product","qty","price","ship","material","packing","fee","payment","status","senddate","memo"].forEach(k=>o[k]=["qty","price","ship","material","packing","fee"].includes(k)?Number($(k).value||0):$(k).value);if(id){let i=data.findIndex(x=>x.id==id);data[i]=o}else data.unshift(o);save();page("orders")}
 function statusTag(s){let c=s==="未作成"?"red":s==="作成中"?"yellow":s==="完了"?"green":s==="発送済み"?"blue":"gray";return `<span class="tag ${c}">${s}</span>`}
 function card(o){return `<div class="card"><div class="row"><div><b>${esc(o.name)}</b><div>${esc(o.product)} × ${o.qty}</div></div>${statusTag(o.status)}</div><div class="muted">${o.date}　商品 ${yen(o.price)}　送料 ${yen(o.ship)}　${o.payment}</div>${o.memo?`<div class="muted">メモ：${esc(o.memo)}</div>`:""}<div class="actions"><select onchange="changeStatus(${o.id},this.value)">${["未作成","作成中","作成済み","発送済み","完了"].map(s=>`<option ${s===o.status?"selected":""}>${s}</option>`).join("")}</select><button class="secondary" onclick="openEdit(${o.id})">✏️ 編集</button><button class="danger" onclick="removeOrder(${o.id})">削除</button></div></div>`}
 function renderOrders(){let text=($("q")?.value||"").toLowerCase();let a=data.filter(o=>(filter==="all"||o.status===filter)&&[o.name,o.product,o.ig,o.memo].join(" ").toLowerCase().includes(text));$("olist").innerHTML=a.length?a.map(card).join(""):'<div class="empty">注文はありません</div>'}
@@ -102,6 +112,84 @@ $("recent").innerHTML=data.slice(0,5).map(card).join("")||'<div class="empty">�
 let map={};data.forEach(o=>{map[o.name]=(map[o.name]||0)+1});$("clist").innerHTML=Object.entries(map).map(([n,c])=>`<div class="card"><b>${esc(n)}</b><div class="muted">${c}件の注文</div></div>`).join("")||'<div class="empty">顧客データなし</div>'
 }
 function esc(s){return String(s??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m]))}
+
+// --- リンクから注文を追加（?add=...） ---
+function importFromLink(){
+  try{
+    const p=new URLSearchParams(location.search);
+    const a=p.get("add");
+    if(!a)return;
+    let s=a.replace(/-/g,"+").replace(/_/g,"/");
+    while(s.length%4)s+="=";
+    const bytes=Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+    const o=JSON.parse(new TextDecoder().decode(bytes));
+    history.replaceState(null,"",location.pathname);
+    if(o.uid&&data.some(x=>x.uid===o.uid)){
+      showNotice("この注文はすでに追加済みです。");
+      return;
+    }
+    const order={
+      id:Date.now(),
+      uid:o.uid||"",
+      date:o.date||new Date().toISOString().slice(0,10),
+      name:o.name||"",
+      ig:o.ig||"",
+      product:o.product||"",
+      qty:Number(o.qty||1),
+      price:Number(o.price||0),
+      ship:Number(o.ship||0),
+      material:Number(o.material||0),
+      packing:Number(o.packing||0),
+      fee:Number(o.fee||0),
+      payment:o.payment||"未払い",
+      status:o.status||"未作成",
+      senddate:o.senddate||"",
+      memo:o.memo||""
+    };
+    data.unshift(order);
+    save();
+    showNotice(`注文を追加しました：${order.name} さん「${order.product}」`);
+  }catch(e){
+    showNotice("リンクの読み取りに失敗しました。");
+  }
+}
+function showNotice(msg){
+  const el=$("importNotice");
+  el.textContent=msg;
+  el.classList.remove("hidden");
+}
+
+// --- バックアップ ---
+function exportData(){
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="3dorders-backup-"+new Date().toISOString().slice(0,10)+".json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+function importData(ev){
+  const file=ev.target.files[0];
+  if(!file)return;
+  const reader=new FileReader();
+  reader.onload=()=>{
+    try{
+      const arr=JSON.parse(reader.result);
+      if(!Array.isArray(arr))throw new Error("invalid");
+      if(!confirm(`バックアップ（${arr.length}件）で今のデータを置き換えますか？`))return;
+      data=arr;
+      save();
+      render();
+      showNotice("バックアップを読み込みました。");
+    }catch(e){
+      alert("読み込みに失敗しました。ファイルを確認してください。");
+    }
+    ev.target.value="";
+  };
+  reader.readAsText(file);
+}
+
+importFromLink();
 render();
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 </script>
