@@ -43,6 +43,13 @@ input,select,textarea{width:100%;padding:11px;border:1px solid #d1d5db;border-ra
 </div>
 <div class="section"><div class="row"><h2>最近の注文</h2><button class="primary" onclick="openNew()">＋追加</button></div><div id="recent" class="list"></div></div>
 <div class="card section">
+<div class="muted">リンクから注文を追加</div>
+<div class="actions">
+<input id="pasteLink" placeholder="もちから送られたリンクを貼り付け" style="flex:1;min-width:200px">
+<button class="primary" onclick="importFromPaste()">追加する</button>
+</div>
+</div>
+<div class="card section">
 <div class="muted">バックアップ</div>
 <div class="actions">
 <button class="secondary" onclick="exportData()">⬇️ データを書き出す</button>
@@ -113,20 +120,31 @@ let map={};data.forEach(o=>{map[o.name]=(map[o.name]||0)+1});$("clist").innerHTM
 }
 function esc(s){return String(s??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m]))}
 
-// --- リンクから注文を追加（?add=...） ---
+// --- リンクから注文を追加（?add=... / 貼り付け） ---
 function importFromLink(){
+  const p=new URLSearchParams(location.search);
+  const a=p.get("add");
+  if(!a)return;
+  history.replaceState(null,"",location.pathname);
+  addOrderFromEncoded(a);
+}
+function importFromPaste(){
+  const v=$("pasteLink").value.trim();
+  if(!v)return;
+  let a=v;
+  const m=v.match(/[?&]add=([^&\s]+)/);
+  if(m)a=m[1];
+  if(addOrderFromEncoded(a))$("pasteLink").value="";
+}
+function addOrderFromEncoded(a){
   try{
-    const p=new URLSearchParams(location.search);
-    const a=p.get("add");
-    if(!a)return;
     let s=a.replace(/-/g,"+").replace(/_/g,"/");
     while(s.length%4)s+="=";
     const bytes=Uint8Array.from(atob(s),c=>c.charCodeAt(0));
     const o=JSON.parse(new TextDecoder().decode(bytes));
-    history.replaceState(null,"",location.pathname);
     if(o.uid&&data.some(x=>x.uid===o.uid)){
       showNotice("この注文はすでに追加済みです。");
-      return;
+      return false;
     }
     const order={
       id:Date.now(),
@@ -148,9 +166,12 @@ function importFromLink(){
     };
     data.unshift(order);
     save();
+    render();
     showNotice(`注文を追加しました：${order.name} さん「${order.product}」`);
+    return true;
   }catch(e){
     showNotice("リンクの読み取りに失敗しました。");
+    return false;
   }
 }
 function showNotice(msg){
